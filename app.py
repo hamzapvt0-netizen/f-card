@@ -17,27 +17,13 @@ app=Flask(__name__)
 app.secret_key=os.environ.get('SECRET_KEY', 'change-this-secret-before-deploying')
 def db():
     c=sqlite3.connect(DB); c.row_factory=sqlite3.Row; return c
-def price_fields(form):
-    mrp=float(form['mrp'])
-    discount=float(form.get('discount_pct',0) or 0)
-    if mrp<=0 or not 0<=discount<=100:
-        raise ValueError('MRP must be positive and discount must be between 0 and 100.')
-    selling=round(mrp*(1-discount/100),2)
-    return mrp,discount,selling
-
-def price_html(p):
-    if p['discount_pct'] and p['discount_pct']>0:
-        return f'<span class=price>₹{p["price"]:,.2f}</span> <del class=old-price>₹{p["mrp"]:,.2f}</del> <span class=discount>{p["discount_pct"]:g}% OFF</span>'
-    return f'<span class=price>₹{p["price"]:,.2f}</span>'
-
 def setup():
     c=db()
     c.executescript("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT,email TEXT UNIQUE,password TEXT,role TEXT DEFAULT 'customer'); CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY,name TEXT,category TEXT,price REAL,stock INTEGER,image TEXT,description TEXT); CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY,user_id INTEGER,customer TEXT,phone TEXT,address TEXT,total REAL,status TEXT DEFAULT 'Pending',created_at TEXT DEFAULT (datetime('now','localtime'))); CREATE TABLE IF NOT EXISTS order_items(id INTEGER PRIMARY KEY,order_id INTEGER,product_name TEXT,price REAL,quantity INTEGER);")
-    # Safe migration: existing products keep their current selling price as MRP, with 0% discount.
-    cols={row['name'] for row in c.execute('PRAGMA table_info(products)').fetchall()}
+    cols={r['name'] for r in c.execute('PRAGMA table_info(products)').fetchall()}
     if 'mrp' not in cols: c.execute('ALTER TABLE products ADD COLUMN mrp REAL')
-    if 'discount_pct' not in cols: c.execute('ALTER TABLE products ADD COLUMN discount_pct REAL NOT NULL DEFAULT 0')
-    c.execute('UPDATE products SET mrp=price WHERE mrp IS NULL OR mrp<=0')
+    if 'discount_percent' not in cols: c.execute('ALTER TABLE products ADD COLUMN discount_percent REAL NOT NULL DEFAULT 0')
+    c.execute('UPDATE products SET mrp=price WHERE mrp IS NULL OR mrp=0')
     admin_email=os.environ.get('ADMIN_EMAIL', 'admin@hamza.com').strip().lower()
     admin_password=os.environ.get('ADMIN_PASSWORD', 'Admin@123')
     if not c.execute('SELECT id FROM users WHERE email=?',(admin_email,)).fetchone():
@@ -48,13 +34,23 @@ def setup():
     c.commit(); c.close()
 setup()
 
-STYLE='<style>body{margin:0;background:#f1f3f6;font:15px Arial;color:#222}header{background:#1769d2;color:white;padding:16px;display:flex;gap:18px;align-items:center;flex-wrap:wrap}header a{color:white;text-decoration:none;font-weight:bold}.search{flex:1;min-width:180px}input,textarea,select{padding:10px;border:1px solid #ccc;border-radius:4px;margin:5px 0 12px;width:95%}button,.btn{background:#ffcf20;border:0;padding:10px 14px;border-radius:4px;cursor:pointer;text-decoration:none;color:#111;display:inline-block}main{max-width:1150px;margin:22px auto;padding:0 12px}.panel,.product{background:white;padding:16px;border-radius:8px;margin-bottom:16px}.grid,.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}.product img{width:100%;height:160px;object-fit:contain}.price{font-size:20px;font-weight:bold;color:#172b4d}.old-price{color:#777;margin-left:7px}.discount{display:inline-block;background:#e53935;color:white;padding:4px 7px;border-radius:4px;font-size:12px;font-weight:bold;margin-left:5px}.stats div{background:#eaf3ff;padding:16px}.stats b{display:block;font-size:23px}table{width:100%;border-collapse:collapse;background:white}td,th{padding:9px;border-bottom:1px solid #ddd;text-align:left}th{background:#eaf1fb}.flash{background:#fff0c2;padding:10px;margin:8px 0}</style>'
-LAYOUT='<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1">'+STYLE+'</head><body><header><a href="/" style="font-size:22px">🛒 Hamza Store</a><form class=search action="/"><input name=q placeholder="Search products" value="{{q}}"></form><a href="/">Home</a><a href="/cart">Cart ({{n}})</a>{% if u %}<a href="/orders">My Orders</a><a href="/logout">Logout</a>{% else %}<a href="/login">Login</a><a href="/register">Register</a>{% endif %}{% if u and u.role=="admin" %}<a href="/admin">Admin</a>{% endif %}</header><main>{% for m in get_flashed_messages() %}<div class=flash>{{m}}</div>{% endfor %}{{body|safe}}</main></body></html>'
+STYLE='''<style>
+:root{--ink:#171717;--gold:#c5a15b;--gold2:#e5cf9a;--cream:#f7f5f0;--muted:#777}*{box-sizing:border-box}body{margin:0;background:var(--cream);font:15px Inter,Arial,sans-serif;color:var(--ink)}header{background:#111;color:#fff;padding:17px max(4%,calc((100% - 1200px)/2));display:flex;gap:20px;align-items:center;flex-wrap:wrap;border-bottom:2px solid var(--gold)}header>a:first-child{color:var(--gold2);font-family:Georgia,serif;letter-spacing:1.5px;font-size:23px}header a{color:#f7f3e9;text-decoration:none;font-weight:600;font-size:13px;letter-spacing:.4px}header a:hover{color:var(--gold2)}.search{flex:1;min-width:180px}.search input{width:100%;margin:0;background:#242424;color:white;border:1px solid #555}input,textarea,select{padding:11px 12px;border:1px solid #d8d2c6;border-radius:5px;margin:5px 0 13px;width:95%;background:#fff;color:#222}button,.btn{background:var(--gold);border:1px solid var(--gold);padding:11px 17px;border-radius:4px;cursor:pointer;text-decoration:none;color:#111;display:inline-block;font-weight:700;letter-spacing:.3px}button:hover,.btn:hover{background:var(--gold2)}main{max-width:1200px;margin:30px auto;padding:0 18px}.panel,.product{background:#fff;padding:20px;border:1px solid #e8e2d7;border-radius:9px;margin-bottom:18px;box-shadow:0 5px 18px rgba(30,24,14,.045)}.panel h2,.product h3{font-family:Georgia,serif}.grid,.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:18px}.product{transition:transform .2s,box-shadow .2s}.product:hover{transform:translateY(-3px);box-shadow:0 12px 26px rgba(30,24,14,.10)}.product img{width:100%;height:190px;object-fit:contain;background:#faf9f6;border-radius:6px}.price{font-size:22px;font-weight:800;color:#171717}.old-price{text-decoration:line-through;color:#888;font-size:14px;margin-right:8px}.discount{display:inline-block;background:#171717;color:var(--gold2);padding:5px 8px;border-radius:3px;font-size:11px;font-weight:800;letter-spacing:.6px}.stats div{background:#171717;color:#eee;padding:18px;border:1px solid var(--gold);border-radius:7px}.stats b{display:block;font-size:23px;color:var(--gold2);margin-top:7px}table{width:100%;border-collapse:collapse;background:white;display:block;overflow-x:auto}td,th{padding:11px;border-bottom:1px solid #e9e4da;text-align:left;vertical-align:top}th{background:#171717;color:var(--gold2);white-space:nowrap}.flash{background:#f4ead2;border-left:4px solid var(--gold);padding:12px;margin:10px 0;border-radius:3px}.muted{color:var(--muted)}a{color:#8c6a2d}h1,h2{font-family:Georgia,serif} @media(max-width:650px){header{gap:12px;padding:14px}main{margin:18px auto;padding:0 12px}.product img{height:165px}.panel{padding:14px}}
+</style>''' 
+LAYOUT='<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1">'+STYLE+'</head><body><header><a href="/" style="font-size:22px">HAMZA | SIGNATURE STORE</a><form class=search action="/"><input name=q placeholder="Search products" value="{{q}}"></form><a href="/">Home</a><a href="/cart">Cart ({{n}})</a>{% if u %}<a href="/orders">My Orders</a><a href="/logout">Logout</a>{% else %}<a href="/login">Login</a><a href="/register">Register</a>{% endif %}{% if u and u.role=="admin" %}<a href="/admin">Admin</a>{% endif %}</header><main>{% for m in get_flashed_messages() %}<div class=flash>{{m}}</div>{% endfor %}{{body|safe}}</main></body></html>'
 def user():
     if not session.get('uid'): return None
     c=db(); u=c.execute('SELECT * FROM users WHERE id=?',(session['uid'],)).fetchone(); c.close(); return u
 def page(body):
     return render_template_string(LAYOUT,body=body,u=user(),q=request.args.get('q',''),n=sum(session.get('cart',{}).values()))
+def price_html(p):
+    mrp=p['mrp'] or p['price']
+    discount=float(p['discount_percent'] or 0)
+    sale=f'<span class=price>₹{p["price"]:,.2f}</span>'
+    if discount>0:
+        return f'<span class=old-price>₹{mrp:,.2f}</span><span class=discount>{int(discount)}% OFF</span><br>{sale}'
+    return sale
+
 def admin_ok():
     u=user()
     if not u or u['role']!='admin': flash('Please login as admin.'); return False
@@ -66,8 +62,8 @@ def home():
     ps=c.execute('SELECT * FROM products WHERE name LIKE ? OR category LIKE ? ORDER BY id DESC',('%'+q+'%','%'+q+'%')).fetchall(); c.close()
     cards=''
     for p in ps:
-        cards+=f'<div class=product><a href="/product/{p["id"]}" style="color:inherit;text-decoration:none"><img src="{p["image"]}" alt="{p["name"]}"><h3>{p["name"]}</h3></a><p>{p["category"]} · Stock: {p["stock"]}</p><p>{price_html(p)}</p><p>{p["description"]}</p><form method=post action="/add/{p["id"]}"><button>Add to Cart</button></form></div>'
-    return page('<div class=panel><h2>Welcome to Hamza Shopping Store</h2><p>Mobiles · Electronics · Fashion · Furniture · More</p></div><h2>Products</h2><div class=grid>'+cards+'</div>')
+        cards+=f'<div class=product><a href="/product/{p["id"]}" style="color:inherit;text-decoration:none"><img src="{p["image"]}" alt="{p["name"]}"><h3>{p["name"]}</h3></a><p class=muted>{p["category"]} · In stock: {p["stock"]}</p><p>{price_html(p)}</p><p>{p["description"]}</p><form method=post action="/add/{p["id"]}"><button>Add to Bag</button></form></div>'
+    return page('<div class=panel><h2 style="font-size:30px">Considered Design. Everyday Luxury.</h2><p>Discover a curated collection of products, selected for quality, style and value.</p></div><h2>Products</h2><div class=grid>'+cards+'</div>')
 
 @app.route('/product/<int:pid>')
 def product_detail(pid):
@@ -137,7 +133,7 @@ def cart():
     c.close(); html='<div class=panel><h2>Your Cart</h2>'
     if rows:
         html+='<form method=post><table><tr><th>Product</th><th>Price</th><th>Qty</th></tr>'
-        for p,qty in rows: html+=f'<tr><td>{p["name"]}<br>{price_html(p)}</td><td>₹{p["price"]:,.2f}</td><td><input name="{p["id"]}" type=number min=0 max={p["stock"]} value={qty}></td></tr>'
+        for p,qty in rows: html+=f'<tr><td>{p["name"]}</td><td>₹{p["price"]}</td><td><input name="{p["id"]}" type=number min=0 max={p["stock"]} value={qty}></td></tr>'
         html+=f'</table><h3>Total: ₹{total:,.2f}</h3><button>Update Cart</button> <a class=btn href=/checkout>Checkout</a></form>'
     else: html+='Cart is empty.'
     return page(html+'</div>')
@@ -189,37 +185,29 @@ def admin():
     items_by_order={}
     for item in item_rows:
         items_by_order.setdefault(item['order_id'],[]).append(item)
-    pr=''.join(f'<tr><td>{p["name"]}</td><td>{price_html(p)}</td><td>{p["stock"]}</td><td><a class=btn href=/admin/edit/{p["id"]}>Edit</a> <form style="display:inline" method=post action=/admin/delete/{p["id"]}><button>Delete</button></form></td></tr>' for p in products)
+    pr=''.join(f'<tr><td>{p["name"]}</td><td><span class=old-price>₹{(p["mrp"] or p["price"]):,.2f}</span><br>₹{p["price"]:,.2f}</td><td>{int(p["discount_percent"] or 0)}%</td><td>{p["stock"]}</td><td><a class=btn href=/admin/edit/{p["id"]}>Edit</a> <form style="display:inline" method=post action=/admin/delete/{p["id"]}><button>Delete</button></form></td></tr>' for p in products)
     od=''
     for o in os:
         details=''.join(f'<li>{i["product_name"]} — Qty: <b>{i["quantity"]}</b> × ₹{i["price"]:,.2f}</li>' for i in items_by_order.get(o['id'],[])) or '<li>Item details unavailable (possibly an older order)</li>'
         od+=f'<tr><td>#{o["id"]}</td><td>{o["customer"]}<br>{o["phone"]}<br>{o["address"]}</td><td><ul>{details}</ul></td><td>₹{o["total"]:,.2f}</td><td>{o["status"]}</td><td><form method=post action=/admin/status/{o["id"]}><select name=status><option>Pending</option><option>Processing</option><option>Shipped</option><option>Delivered</option><option>Cancelled</option></select><button>Save</button></form></td></tr>'
     mo=''.join(f'<tr><td>{m["m"]}</td><td>₹{m["s"]:,.2f}</td></tr>' for m in months)
     html=f'<div class=panel><h2>Admin Sales Dashboard</h2><div class=stats><div>Revenue<b>₹{revenue:,.2f}</b></div><div>Today Sales<b>₹{today:,.2f}</b></div><div>Orders<b>{orders}</b></div><div>Customers<b>{customers}</b></div></div></div>'
-    html+='<div class=panel><h2>Add Product</h2><form method=post action=/admin/add>Name<input name=name required>Category<input name=category required>MRP Price (₹)<input name=mrp type=number min=.01 step=.01 required>Discount (%)<input name=discount_pct type=number min=0 max=100 step=.01 value=0 required><p class=muted>Selling price automatically calculate hoga.</p>Stock<input name=stock type=number min=0 required>Image URL<input name=image>Description<input name=description><button>Add Product</button></form></div>'
-    html+='<div class=panel><h2>Manage Products</h2><table><tr><th>Name</th><th>MRP / Selling Price / Discount</th><th>Stock</th><th>Actions</th></tr>'+pr+'</table></div><div class=panel><h2>Orders</h2><table><tr><th>Order</th><th>Customer / Contact / Address</th><th>Products & Quantity</th><th>Total</th><th>Status</th><th>Update</th></tr>'+od+'</table></div><div class=panel><h2>Monthly Sales</h2><table><tr><th>Month</th><th>Sales</th></tr>'+mo+'</table></div>'
+    html+='<div class=panel><h2>Add Product</h2><form method=post action=/admin/add>Product Name<input name=name required>Category<input name=category required>MRP (Original Price in ₹)<input name=mrp type=number min=0 step=.01 required>Discount Percentage<input name=discount_percent type=number min=0 max=95 step=1 value=0 required><p class=muted>Final selling price will be calculated automatically.</p>Stock Quantity<input name=stock type=number min=0 required>Image URL<input name=image>Description<input name=description><button>Add Product</button></form></div>'
+    html+='<div class=panel><h2>Manage Products</h2><table><tr><th>Name</th><th>MRP / Selling Price</th><th>Discount</th><th>Stock</th><th>Actions</th></tr>'+pr+'</table></div><div class=panel><h2>Orders</h2><table><tr><th>Order</th><th>Customer / Contact / Address</th><th>Products & Quantity</th><th>Total</th><th>Status</th><th>Update</th></tr>'+od+'</table></div><div class=panel><h2>Monthly Sales</h2><table><tr><th>Month</th><th>Sales</th></tr>'+mo+'</table></div>'
     return page(html)
 @app.route('/admin/add',methods=['POST'])
 def add_product():
     if not admin_ok(): return redirect('/login')
-    try:
-        mrp,discount,selling=price_fields(request.form)
-        c=db(); c.execute('INSERT INTO products(name,category,price,stock,image,description,mrp,discount_pct) VALUES(?,?,?,?,?,?,?,?)',(request.form['name'],request.form['category'],selling,int(request.form['stock']),request.form.get('image',''),request.form.get('description',''),mrp,discount)); c.commit(); c.close(); flash('Product added with discount.');
-    except (ValueError,KeyError): flash('Please enter a valid MRP and discount from 0 to 100%.')
-    return redirect('/admin')
+    c=db(); mrp=float(request.form['mrp']); discount=float(request.form.get('discount_percent',0)); discount=max(0,min(95,discount)); selling=round(mrp*(1-discount/100),2); c.execute('INSERT INTO products(name,category,price,stock,image,description,mrp,discount_percent) VALUES(?,?,?,?,?,?,?,?)',(request.form['name'],request.form['category'],selling,int(request.form['stock']),request.form.get('image',''),request.form.get('description',''),mrp,discount)); c.commit(); c.close(); flash('Product added with discount.'); return redirect('/admin')
 @app.route('/admin/edit/<int:pid>',methods=['GET','POST'])
 def edit(pid):
     if not admin_ok(): return redirect('/login')
     c=db(); p=c.execute('SELECT * FROM products WHERE id=?',(pid,)).fetchone()
     if request.method=='POST':
-        try:
-            mrp,discount,selling=price_fields(request.form)
-            c.execute('UPDATE products SET name=?,category=?,price=?,stock=?,image=?,description=?,mrp=?,discount_pct=? WHERE id=?',(request.form['name'],request.form['category'],selling,int(request.form['stock']),request.form.get('image',''),request.form.get('description',''),mrp,discount,pid)); c.commit(); c.close(); flash('Product updated with discount.'); return redirect('/admin')
-        except (ValueError,KeyError):
-            c.close(); flash('Please enter a valid MRP and discount from 0 to 100%.'); return redirect('/admin/edit/'+str(pid))
+        mrp=float(request.form['mrp']); discount=max(0,min(95,float(request.form.get('discount_percent',0)))); selling=round(mrp*(1-discount/100),2); c.execute('UPDATE products SET name=?,category=?,price=?,stock=?,image=?,description=?,mrp=?,discount_percent=? WHERE id=?',(request.form['name'],request.form['category'],selling,int(request.form['stock']),request.form.get('image',''),request.form.get('description',''),mrp,discount,pid)); c.commit(); c.close(); flash('Product updated.'); return redirect('/admin')
     c.close()
     if not p: return redirect('/admin')
-    return page(f'<div class=panel><h2>Edit Product</h2><form method=post>Name<input name=name value="{p["name"]}" required>Category<input name=category value="{p["category"]}" required>MRP Price (₹)<input name=mrp type=number min=.01 step=.01 value="{p["mrp"] or p["price"]}" required>Discount (%)<input name=discount_pct type=number min=0 max=100 step=.01 value="{p["discount_pct"] or 0}" required><p>Current selling price: ₹{p["price"]:,.2f}</p>Stock<input name=stock type=number min=0 value="{p["stock"]}" required>Image URL<input name=image value="{p["image"] or ""}">Description<input name=description value="{p["description"] or ""}"><button>Save Changes</button></form></div>')
+    return page(f'<div class=panel><h2>Edit Product</h2><form method=post>Product Name<input name=name value="{p["name"]}" required>Category<input name=category value="{p["category"]}" required>MRP (₹)<input name=mrp type=number min=0 step=.01 value="{p["mrp"] or p["price"]}" required>Discount Percentage<input name=discount_percent type=number min=0 max=95 step=1 value="{p["discount_percent"] or 0}" required>Stock Quantity<input name=stock type=number min=0 value="{p["stock"]}" required>Image URL<input name=image value="{p["image"] or ""}">Description<input name=description value="{p["description"] or ""}"><button>Save Changes</button></form></div>')
 @app.route('/admin/delete/<int:pid>',methods=['POST'])
 def delete(pid):
     if not admin_ok(): return redirect('/login')
