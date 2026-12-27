@@ -7,30 +7,27 @@ Original file is located at
     https://colab.research.google.com/drive/1J173bpby1gY7DCMNfZ3G6bRDWzzz7H5W
 """
 
-import os
-import sqlite3
+import sqlite3, threading, time
 from flask import Flask, request, redirect, session, render_template_string, flash
 from werkzeug.security import generate_password_hash, check_password_hash
 
+import os
 DB=os.environ.get('DB_PATH', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hamza_shopping_store.db'))
-app=Flask(__name__)
-app.secret_key=os.environ.get('SECRET_KEY', 'change-this-secret-before-deploying')
+app=Flask(__name__); app.secret_key=os.environ.get('SECRET_KEY', 'please-change-this-secret-key')
 def db():
     c=sqlite3.connect(DB); c.row_factory=sqlite3.Row; return c
 def setup():
     c=db()
     c.executescript("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT,email TEXT UNIQUE,password TEXT,role TEXT DEFAULT 'customer'); CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY,name TEXT,category TEXT,price REAL,stock INTEGER,image TEXT,description TEXT); CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY,user_id INTEGER,customer TEXT,phone TEXT,address TEXT,total REAL,status TEXT DEFAULT 'Pending',created_at TEXT DEFAULT (datetime('now','localtime'))); CREATE TABLE IF NOT EXISTS order_items(id INTEGER PRIMARY KEY,order_id INTEGER,product_name TEXT,price REAL,quantity INTEGER);")
-    admin_email=os.environ.get('ADMIN_EMAIL', 'admin@hamza.com').strip().lower()
-    admin_password=os.environ.get('ADMIN_PASSWORD', 'Admin@123')
-    if not c.execute('SELECT id FROM users WHERE email=?',(admin_email,)).fetchone():
-        c.execute("INSERT INTO users(name,email,password,role) VALUES(?,?,?,?)",('Store Admin',admin_email,generate_password_hash(admin_password),'admin'))
+    if not c.execute("SELECT id FROM users WHERE email='admin@hamza.com'").fetchone():
+        c.execute("INSERT INTO users(name,email,password,role) VALUES(?,?,?,?)",('Store Admin','admin@hamza.com',generate_password_hash('Admin@123'),'admin'))
     if c.execute('SELECT COUNT(*) FROM products').fetchone()[0]==0:
         items=[('Smartphone X','Mobiles',14999,15,'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=600','Smartphone'),('Headphones','Electronics',1999,30,'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600','Wireless audio'),('Running Shoes','Fashion',2499,20,'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=600','Sports shoes'),('Modern Sofa','Furniture',18999,5,'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?w=600','Living room sofa'),('Smart Watch','Electronics',2999,18,'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=600','Smart watch')]
         c.executemany('INSERT INTO products(name,category,price,stock,image,description) VALUES(?,?,?,?,?,?)',items)
     c.commit(); c.close()
 setup()
 
-STYLE='<style>body{margin:0;background:#f1f3f6;font:15px Arial;color:#222}header{background:#1769d2;color:white;padding:16px;display:flex;gap:18px;align-items:center;flex-wrap:wrap}header a{color:white;text-decoration:none;font-weight:bold}.search{flex:1;min-width:180px}input,textarea,select{padding:10px;border:1px solid #ccc;border-radius:4px;margin:5px 0 12px;width:95%}button,.btn{background:#ffcf20;border:0;padding:10px 14px;border-radius:4px;cursor:pointer;text-decoration:none;color:#111;display:inline-block}main{max-width:1150px;margin:22px auto;padding:0 12px}.panel,.product{background:white;padding:16px;border-radius:8px;margin-bottom:16px}.grid,.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}.product img{width:100%;height:160px;object-fit:contain}.price{font-size:20px;font-weight:bold}.stats div{background:#eaf3ff;padding:16px}.stats b{display:block;font-size:23px}table{width:100%;border-collapse:collapse;background:white}td,th{padding:9px;border-bottom:1px solid #ddd;text-align:left}th{background:#eaf1fb}.flash{background:#fff0c2;padding:10px;margin:8px 0}</style>'
+STYLE='<style>body{margin:0;background:#f1f3f6;font:15px Arial;color:#222}header{background:#1769d2;color:white;padding:16px;display:flex;gap:18px;align-items:center;flex-wrap:wrap}header a{color:white;text-decoration:none;font-weight:bold}.search{flex:1;min-width:180px}input,textarea,select{padding:10px;border:1px solid #ccc;border-radius:4px;margin:5px 0 12px;width:95%}button,.btn{background:#ffcf20;border:0;padding:10px 14px;border-radius:4px;cursor:pointer;text-decoration:none;color:#111;display:inline-block}main{max-width:1150px;margin:22px auto;padding:0 12px}.panel,.product{background:white;padding:16px;border-radius:8px;margin-bottom:16px}.grid,.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}.product img{width:100%;height:160px;object-fit:contain}.price{font-size:20px;font-weight:bold}.stats div{background:#eaf3ff;padding:16px}.stats b{display:block;font-size:23px}table{width:100%;border-collapse:collapse;background:white;min-width:650px}td,th{padding:9px;border-bottom:1px solid #ddd;text-align:left}th{background:#eaf1fb}.flash{background:#fff0c2;padding:10px;margin:8px 0}</style>'
 LAYOUT='<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1">'+STYLE+'</head><body><header><a href="/" style="font-size:22px">🛒 Hamza Store</a><form class=search action="/"><input name=q placeholder="Search products" value="{{q}}"></form><a href="/">Home</a><a href="/cart">Cart ({{n}})</a>{% if u %}<a href="/orders">My Orders</a><a href="/logout">Logout</a>{% else %}<a href="/login">Login</a><a href="/register">Register</a>{% endif %}{% if u and u.role=="admin" %}<a href="/admin">Admin</a>{% endif %}</header><main>{% for m in get_flashed_messages() %}<div class=flash>{{m}}</div>{% endfor %}{{body|safe}}</main></body></html>'
 def user():
     if not session.get('uid'): return None
@@ -149,13 +146,23 @@ def orders():
 @app.route('/admin')
 def admin():
     if not admin_ok(): return redirect('/login')
-    c=db(); revenue=c.execute("SELECT COALESCE(SUM(total),0) FROM orders WHERE status!='Cancelled'").fetchone()[0]; today=c.execute("SELECT COALESCE(SUM(total),0) FROM orders WHERE date(created_at)=date('now','localtime') AND status!='Cancelled'").fetchone()[0]; orders=c.execute('SELECT COUNT(*) FROM orders').fetchone()[0]; customers=c.execute("SELECT COUNT(*) FROM users WHERE role='customer'").fetchone()[0]; products=c.execute('SELECT * FROM products ORDER BY id DESC').fetchall(); os=c.execute('SELECT * FROM orders ORDER BY id DESC').fetchall(); months=c.execute("SELECT strftime('%Y-%m',created_at) m,SUM(total) s FROM orders WHERE status!='Cancelled' GROUP BY m ORDER BY m DESC").fetchall(); c.close()
-    pr=''.join(f'<tr><td>{p["name"]}</td><td>₹{p["price"]}</td><td>{p["stock"]}</td><td><a class=btn href=/admin/edit/{p["id"]}>Edit</a> <form style="display:inline" method=post action=/admin/delete/{p["id"]}><button>Delete</button></form></td></tr>' for p in products)
-    od=''.join(f'<tr><td>#{o["id"]}</td><td>{o["customer"]}</td><td>₹{o["total"]}</td><td>{o["status"]}</td><td><form method=post action=/admin/status/{o["id"]}><select name=status><option>Pending</option><option>Processing</option><option>Shipped</option><option>Delivered</option><option>Cancelled</option></select><button>Save</button></form></td></tr>' for o in os)
-    mo=''.join(f'<tr><td>{m["m"]}</td><td>₹{m["s"]:,.2f}</td></tr>' for m in months)
-    html=f'<div class=panel><h2>Admin Sales Dashboard</h2><div class=stats><div>Revenue<b>₹{revenue:,.2f}</b></div><div>Today Sales<b>₹{today:,.2f}</b></div><div>Orders<b>{orders}</b></div><div>Customers<b>{customers}</b></div></div></div>'
-    html+='<div class=panel><h2>Add Product</h2><form method=post action=/admin/add>Name<input name=name required>Category<input name=category required>Price<input name=price type=number step=.01 required>Stock<input name=stock type=number required>Image URL<input name=image>Description<input name=description><button>Add Product</button></form></div>'
-    html+='<div class=panel><h2>Manage Products</h2><table><tr><th>Name</th><th>Price</th><th>Stock</th><th>Actions</th></tr>'+pr+'</table></div><div class=panel><h2>Orders</h2><table><tr><th>Order</th><th>Customer</th><th>Total</th><th>Status</th><th>Update</th></tr>'+od+'</table></div><div class=panel><h2>Monthly Sales</h2><table><tr><th>Month</th><th>Sales</th></tr>'+mo+'</table></div>'
+    c=db()
+    revenue=c.execute("SELECT COALESCE(SUM(total),0) FROM orders WHERE status!='Cancelled'").fetchone()[0]
+    today=c.execute("SELECT COALESCE(SUM(total),0) FROM orders WHERE date(created_at)=date('now','localtime') AND status!='Cancelled'").fetchone()[0]
+    order_count=c.execute('SELECT COUNT(*) FROM orders').fetchone()[0]
+    customers=c.execute("SELECT COUNT(*) FROM users WHERE role='customer'").fetchone()[0]
+    products=c.execute('SELECT * FROM products ORDER BY id DESC').fetchall()
+    orders=c.execute('SELECT * FROM orders ORDER BY id DESC').fetchall()
+    months=c.execute("SELECT strftime('%Y-%m',created_at) m,SUM(total) s FROM orders WHERE status!='Cancelled' GROUP BY m ORDER BY m DESC").fetchall()
+    c.close()
+    pr=''.join(f'<tr><td>{p["name"]}</td><td>{p["category"]}</td><td>₹{p["price"]:,.2f}</td><td>{p["stock"]}</td><td><a class=btn href=/admin/edit/{p["id"]}>Edit / Update Stock</a> <form style="display:inline" method=post action=/admin/delete/{p["id"]} onsubmit="return confirm(\'Delete this product?\')"><button>Delete</button></form></td></tr>' for p in products)
+    od=''.join(f'<tr><td>#{o["id"]}<br><small>{o["created_at"]}</small></td><td>{o["customer"]}<br>{o["phone"]}<br>{o["address"]}</td><td>₹{o["total"]:,.2f}</td><td>{o["status"]}</td><td><form method=post action=/admin/status/{o["id"]}><select name=status>{"".join(f"<option {'selected' if s==o['status'] else ''}>{s}</option>" for s in ["Pending","Processing","Shipped","Delivered","Cancelled"])}</select><button>Update</button></form></td></tr>' for o in orders)
+    mo=''.join(f'<tr><td>{m["m"]}</td><td>₹{m["s"]:,.2f}</td></tr>' for m in months) or '<tr><td colspan=2>No sales yet</td></tr>'
+    html=f'<div class=panel><h2>Admin Sales Dashboard</h2><p>Sales figures exclude cancelled orders. Revenue is not profit.</p><div class=stats><div>Total Revenue<b>₹{revenue:,.2f}</b></div><div>Today Sales<b>₹{today:,.2f}</b></div><div>Total Orders<b>{order_count}</b></div><div>Customers<b>{customers}</b></div><div>Products<b>{len(products)}</b></div></div></div>'
+    html+='<div class=panel><h2>Add New Product</h2><form method=post action=/admin/add>Name<input name=name required>Category<input name=category required>Price (₹)<input name=price type=number min=0 step=.01 required>Stock<input name=stock type=number min=0 required>Image URL<input name=image placeholder=https://...>Description<textarea name=description></textarea><button>Add Product</button></form></div>'
+    html+='<div class=panel><h2>Products, Prices & Stock</h2><div style="overflow-x:auto"><table><tr><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Actions</th></tr>'+pr+'</table></div></div>'
+    html+='<div class=panel><h2>Customer Orders</h2><div style="overflow-x:auto"><table><tr><th>Order / Date</th><th>Customer / Phone / Address</th><th>Total</th><th>Status</th><th>Change Status</th></tr>'+od+'</table></div></div>'
+    html+='<div class=panel><h2>Monthly Sales Report</h2><div style="overflow-x:auto"><table><tr><th>Month</th><th>Revenue</th></tr>'+mo+'</table></div></div>'
     return page(html)
 @app.route('/admin/add',methods=['POST'])
 def add_product():
@@ -183,4 +190,4 @@ def status(oid):
     return redirect('/admin')
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)), debug=False)
+    app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 10000)), debug=False)
